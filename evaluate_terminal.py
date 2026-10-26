@@ -23,8 +23,71 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset, DataLoader
 from transformers import DistilBertTokenizerFast
-from sklearn.metrics import accuracy_score, precision_recall_fscore_support, confusion_matrix
-from sklearn.model_selection import train_test_split
+try:
+    from sklearn.metrics import accuracy_score, precision_recall_fscore_support, confusion_matrix
+    from sklearn.model_selection import train_test_split
+except (ImportError, ModuleNotFoundError):
+    # Pure NumPy fallback implementations so it NEVER crashes even if scikit-learn is not installed
+    def accuracy_score(y_true, y_pred):
+        y_true = np.asarray(y_true)
+        y_pred = np.asarray(y_pred)
+        return float(np.mean(y_true == y_pred))
+
+    def confusion_matrix(y_true, y_pred, labels=None):
+        y_true = np.asarray(y_true)
+        y_pred = np.asarray(y_pred)
+        if labels is None:
+            n_classes = max(int(np.max(y_true)), int(np.max(y_pred))) + 1
+        else:
+            n_classes = len(labels)
+        cm = np.zeros((n_classes, n_classes), dtype=int)
+        for t, p in zip(y_true, y_pred):
+            cm[int(t), int(p)] += 1
+        return cm
+
+    def precision_recall_fscore_support(y_true, y_pred, average=None, zero_division=0):
+        cm = confusion_matrix(y_true, y_pred)
+        n_classes = cm.shape[0]
+        tp = np.diag(cm).astype(float)
+        fp = cm.sum(axis=0).astype(float) - tp
+        fn = cm.sum(axis=1).astype(float) - tp
+        support = cm.sum(axis=1)
+
+        precision = np.zeros(n_classes, dtype=float)
+        recall = np.zeros(n_classes, dtype=float)
+        f1 = np.zeros(n_classes, dtype=float)
+
+        for i in range(n_classes):
+            denom_p = tp[i] + fp[i]
+            precision[i] = tp[i] / denom_p if denom_p > 0 else float(zero_division)
+            denom_r = tp[i] + fn[i]
+            recall[i] = tp[i] / denom_r if denom_r > 0 else float(zero_division)
+            denom_f = precision[i] + recall[i]
+            f1[i] = (2 * precision[i] * recall[i]) / denom_f if denom_f > 0 else float(zero_division)
+
+        if average is None:
+            return precision, recall, f1, support
+        elif average == 'macro':
+            return float(np.mean(precision)), float(np.mean(recall)), float(np.mean(f1)), None
+        elif average == 'weighted':
+            total_supp = float(np.sum(support))
+            if total_supp == 0:
+                return float(zero_division), float(zero_division), float(zero_division), None
+            weights = support.astype(float) / total_supp
+            return (
+                float(np.sum(precision * weights)),
+                float(np.sum(recall * weights)),
+                float(np.sum(f1 * weights)),
+                None
+            )
+        return precision, recall, f1, support
+
+    def train_test_split(df, train_size=500, stratify=None, random_state=42):
+        if stratify is not None:
+            return df.groupby(stratify, group_keys=False).apply(
+                lambda x: x.sample(n=int(round(train_size * len(x) / len(df))), random_state=random_state)
+            ), None
+        return df.sample(n=min(train_size, len(df)), random_state=random_state), None
 
 # Setup sys.path to find model_experiments in current or parent directory
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
